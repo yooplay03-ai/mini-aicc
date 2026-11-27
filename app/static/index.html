@@ -1,0 +1,278 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mini AICC · AI 콜봇 + 상담 녹취 분석</title>
+<style>
+  :root { --ink:#1d2433; --muted:#6b7385; --line:#e3e6ec; --bg:#f6f7f9; --accent:#2457d6; --good:#1f8a4c; --bad:#c2410c; }
+  * { box-sizing:border-box; }
+  body { margin:0; font-family:-apple-system, "Apple SD Gothic Neo", "Pretendard", "Noto Sans KR", sans-serif; color:var(--ink); background:var(--bg); }
+  header { background:#fff; border-bottom:1px solid var(--line); padding:18px 24px; display:flex; align-items:baseline; gap:12px; flex-wrap:wrap; }
+  header h1 { font-size:20px; margin:0; }
+  header span { color:var(--muted); font-size:14px; }
+  #health { margin-left:auto; font-size:12px; color:var(--muted); }
+  nav { display:flex; gap:4px; padding:0 24px; background:#fff; border-bottom:1px solid var(--line); }
+  nav button { border:0; background:none; padding:12px 16px; font-size:15px; cursor:pointer; color:var(--muted); border-bottom:2px solid transparent; }
+  nav button.on { color:var(--accent); border-color:var(--accent); font-weight:600; }
+  main { max-width:880px; margin:24px auto; padding:0 16px; }
+  .card { background:#fff; border:1px solid var(--line); border-radius:12px; padding:20px; margin-bottom:16px; }
+  .row { display:flex; gap:8px; align-items:center; flex-wrap:wrap; }
+  button.btn { border:1px solid var(--line); background:#fff; border-radius:8px; padding:10px 16px; font-size:14px; cursor:pointer; }
+  button.primary { background:var(--accent); color:#fff; border-color:var(--accent); }
+  button.talk { background:#fff4ec; border-color:#f3c3a3; color:var(--bad); font-weight:600;
+    -webkit-user-select:none; user-select:none; -webkit-touch-callout:none; touch-action:none; padding:14px 20px; }
+  button.talk.rec { background:var(--bad); color:#fff; }
+  button:disabled { opacity:.45; cursor:not-allowed; }
+  input[type=text], textarea { width:100%; border:1px solid var(--line); border-radius:8px; padding:10px; font-size:14px; font-family:inherit; }
+  textarea { min-height:130px; }
+  label.chk { font-size:13px; color:var(--muted); display:flex; gap:6px; align-items:center; }
+  #log { display:flex; flex-direction:column; gap:10px; min-height:220px; max-height:460px; overflow:auto; padding:4px; }
+  .msg { max-width:78%; padding:10px 14px; border-radius:14px; font-size:15px; line-height:1.5; }
+  .bot { background:var(--bg); align-self:flex-start; border-top-left-radius:4px; }
+  .user { background:var(--accent); color:#fff; align-self:flex-end; border-top-right-radius:4px; }
+  .meta { font-size:11.5px; color:var(--muted); margin-top:4px; }
+  .user .meta { color:#dbe4ff; }
+  .tag { display:inline-block; font-size:11px; padding:2px 8px; border-radius:99px; background:#eef2ff; color:var(--accent); margin-right:4px; }
+  .tag.handoff { background:#fff1e8; color:var(--bad); }
+  .hint { font-size:13px; color:var(--muted); margin:8px 0 0; }
+  .grid { display:grid; grid-template-columns:1fr 1fr; gap:16px; }
+  @media (max-width:640px){ .grid { grid-template-columns:1fr; } .msg { max-width:92%; } }
+  h3 { font-size:14px; margin:0 0 10px; color:var(--muted); font-weight:600; }
+  ul.qa { list-style:none; padding:0; margin:0; }
+  ul.qa li { padding:6px 0; border-bottom:1px solid var(--line); font-size:14px; display:flex; justify-content:space-between; }
+  .ok { color:var(--good); font-weight:600; } .no { color:var(--bad); font-weight:600; }
+  .big { font-size:28px; font-weight:700; }
+  pre { white-space:pre-wrap; font-family:inherit; font-size:14px; line-height:1.6; margin:0; }
+  .err { color:var(--bad); font-size:14px; margin-top:8px; }
+  .hidden { display:none; }
+  select { border:1px solid var(--line); border-radius:8px; padding:9px 10px; font-size:14px; background:#fff; }
+  .chips { display:flex; flex-wrap:wrap; gap:6px; margin-top:10px; }
+  .chip { border:1px solid var(--line); background:#fff; border-radius:99px; padding:6px 12px; font-size:13px; cursor:pointer; }
+  .chip:disabled { opacity:.45; }
+</style>
+</head>
+<body>
+<header>
+  <h1>📞 Mini AICC</h1>
+  <span>AI 콜봇 + 상담 녹취 분석 데모 · 가상의 고객사(모아카드, 모아몰)</span>
+  <div id="health">서버 확인 중…</div>
+</header>
+<nav>
+  <button class="on" data-tab="call">콜봇 체험</button>
+  <button data-tab="analyze">녹취 분석</button>
+</nav>
+
+<main>
+  <!-- 콜봇 -->
+  <section id="tab-call">
+    <div class="card">
+      <div class="row">
+        <select id="tenant" aria-label="고객사"></select>
+        <button class="btn primary" id="startBtn">📞 전화 걸기</button>
+        <button class="btn talk" id="talkBtn" disabled>🎙️ 누르고 말하기</button>
+        <label class="chk"><input type="checkbox" id="phoneQ" checked> 전화 음질(8kHz)로 인식</label>
+      </div>
+      <p class="hint">마이크로 말하거나, 아래 예시를 눌러 보세요. "상담사 연결해 주세요"라고 하면 상담사로 넘어가요.</p>
+      <div class="chips" id="chips"></div>
+    </div>
+    <div class="card">
+      <div id="log"></div>
+      <div class="row" style="margin-top:12px">
+        <input type="text" id="textIn" placeholder="마이크가 없으면 여기에 입력하세요" disabled style="flex:1">
+        <button class="btn" id="sendBtn" disabled>보내기</button>
+      </div>
+      <div class="err" id="callErr"></div>
+    </div>
+  </section>
+
+  <!-- 녹취 분석 -->
+  <section id="tab-analyze" class="hidden">
+    <div class="card">
+      <div class="row">
+        <input type="file" id="fileIn" accept="audio/*">
+        <select id="tenant2" aria-label="고객사"></select>
+        <label class="chk"><input type="checkbox" id="phoneQ2"> 전화 음질(8kHz)로 인식</label>
+      </div>
+      <p class="hint">녹음 파일을 올리거나, 받아쓴 상담 내용을 아래에 붙여넣으세요.</p>
+      <textarea id="textIn2" placeholder="상담 내용 텍스트"></textarea>
+      <div class="row" style="margin-top:10px">
+        <button class="btn primary" id="analyzeBtn">분석하기</button>
+        <button class="btn" id="sampleBtn">샘플 상담 넣기</button>
+      </div>
+      <div class="err" id="anErr"></div>
+    </div>
+    <div id="result" class="hidden">
+      <div class="grid">
+        <div class="card"><h3>상담 유형</h3><div class="big" id="rCat"></div><div class="meta" id="rLat"></div></div>
+        <div class="card"><h3>응대 품질 <span id="rScore"></span></h3><ul class="qa" id="rQa"></ul></div>
+      </div>
+      <div class="card"><h3>위험 신호</h3><div id="rAlerts"></div></div>
+      <div class="card"><h3>요약 <span class="meta" id="rMethod"></span></h3><pre id="rSummary"></pre></div>
+      <div class="card"><h3>받아쓰기 (개인정보 가림)</h3><pre id="rText"></pre></div>
+    </div>
+  </section>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+let sessionId = null, recorder = null, chunks = [];
+
+// ---------- 탭
+document.querySelectorAll('nav button').forEach(b => b.onclick = () => {
+  document.querySelectorAll('nav button').forEach(x => x.classList.toggle('on', x === b));
+  $('tab-call').classList.toggle('hidden', b.dataset.tab !== 'call');
+  $('tab-analyze').classList.toggle('hidden', b.dataset.tab !== 'analyze');
+});
+
+function checkHealth() {
+  fetch('/health').then(r => r.json()).then(h => {
+    if (h.warm_error) { $('health').textContent = '⚠ 모델 로드 실패: ' + h.warm_error.slice(0, 80); return; }
+    if (!h.ready) { $('health').textContent = '⏳ 모델 준비 중… (처음엔 다운로드로 몇 분 걸려요)'; $('startBtn').disabled = true; setTimeout(checkHealth, 3000); return; }
+    $('startBtn').disabled = false;
+    $('health').textContent = h.fake ? '가짜 모델 모드' : `✅ STT ${h.stt} · TTS ${h.tts} · LLM ${h.llm || '미연결'}`;
+  }).catch(() => { $('health').textContent = '서버 연결 안 됨'; setTimeout(checkHealth, 5000); });
+}
+checkHealth();
+
+let TENANTS = [];
+fetch('/api/tenants').then(r => r.json()).then(list => {
+  TENANTS = list;
+  ['tenant', 'tenant2'].forEach(id => list.forEach(t => $(id).appendChild(new Option(`${t.company} (FAQ ${t.faq}개)`, t.key))));
+  renderChips();
+});
+function renderChips() {
+  const t = TENANTS.find(x => x.key === $('tenant').value); if (!t) return;
+  $('chips').innerHTML = '';
+  t.questions.slice(0, 10).forEach(q => {
+    const c = el('button', 'chip', q); c.disabled = !sessionId;
+    c.onclick = () => { const f = new FormData(); f.append('text', q); sendTurn(f); };
+    $('chips').appendChild(c);
+  });
+}
+$('tenant').onchange = () => { sessionId = null; setLive(false); $('log').innerHTML = ''; renderChips(); $('startBtn').textContent = '📞 전화 걸기'; };
+
+// ---------- 공통
+async function post(url, form) {
+  const r = await fetch(url, { method: 'POST', body: form });
+  const j = await r.json().catch(() => ({}));
+  if (!r.ok) throw new Error(j.detail || `오류 ${r.status}`);
+  return j;
+}
+function ms(lat) { return Object.entries(lat || {}).map(([k, v]) => `${k.toUpperCase()} ${v}ms`).join(' · '); }
+function el(tag, cls, text) { const e = document.createElement(tag); if (cls) e.className = cls; if (text != null) e.textContent = text; return e; }
+
+function play(text, b64) {
+  if (b64) { new Audio('data:audio/wav;base64,' + b64).play().catch(() => {}); return; }
+  if ('speechSynthesis' in window) {
+    const u = new SpeechSynthesisUtterance(text); u.lang = 'ko-KR'; speechSynthesis.cancel(); speechSynthesis.speak(u);
+  }
+}
+
+// ---------- 콜봇
+function addMsg(role, text, res) {
+  const m = el('div', 'msg ' + role, text);
+  if (res) {
+    const meta = el('div', 'meta');
+    if (res.intent) { const t = el('span', 'tag' + (res.intent === 'handoff' ? ' handoff' : ''), res.intent + (res.faq_id ? `:${res.faq_id}` : '')); meta.appendChild(t); }
+    if (res.followup) meta.appendChild(el('span', 'tag', '이어지는 질문'));
+    if (res.llm === 'ok') meta.appendChild(el('span', 'tag', 'LLM'));
+    else if (res.llm) meta.appendChild(el('span', 'tag handoff', 'LLM 실패 → FAQ 원문'));
+    if (res.score) meta.appendChild(document.createTextNode(`유사도 ${res.score} · `));
+    meta.appendChild(document.createTextNode(ms(res.latency_ms)));
+    m.appendChild(meta);
+  }
+  $('log').appendChild(m); $('log').scrollTop = $('log').scrollHeight;
+}
+function setLive(on) {
+  ['talkBtn', 'textIn', 'sendBtn'].forEach(id => $(id).disabled = !on);
+  document.querySelectorAll('#chips .chip').forEach(c => c.disabled = !on);
+}
+
+$('startBtn').onclick = async () => {
+  $('callErr').textContent = ''; $('log').innerHTML = '';
+  try {
+    const f = new FormData(); f.append('tenant', $('tenant').value);
+    const r = await post('/api/call/start', f);
+    sessionId = r.session_id; addMsg('bot', r.reply, r); play(r.reply, r.audio_b64); setLive(true);
+    $('startBtn').textContent = '📞 다시 걸기';
+  } catch (e) { $('callErr').textContent = e.message; }
+};
+
+async function sendTurn(form) {
+  form.append('session_id', sessionId);
+  form.append('phone', $('phoneQ').checked);
+  setLive(false);
+  try {
+    const r = await post('/api/call/turn', form);
+    addMsg('user', r.user_text || '(인식된 말 없음)');
+    addMsg('bot', r.reply, r); play(r.reply, r.audio_b64);
+    if (r.ended) addMsg('bot', r.intent === 'handoff' ? '— 상담사 연결로 통화가 넘어갔어요 —' : '— 통화 종료 —');
+    else setLive(true);
+  } catch (e) { $('callErr').textContent = e.message; setLive(true); }
+}
+
+$('sendBtn').onclick = () => {
+  const t = $('textIn').value.trim(); if (!t) return;
+  $('textIn').value = ''; const f = new FormData(); f.append('text', t); sendTurn(f);
+};
+$('textIn').onkeydown = e => { if (e.key === 'Enter' && !e.isComposing) $('sendBtn').click(); };
+
+async function startRec() {
+  if (recorder) return;
+  if (!window.isSecureContext || !navigator.mediaDevices) {
+    $('callErr').textContent = '마이크는 https 주소나 localhost에서만 쓸 수 있어요. 휴대폰이라면 터널(https) 주소로 접속해 주세요.';
+    return;
+  }
+  try {
+    const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
+    recorder = new MediaRecorder(stream); chunks = [];
+    recorder.ondataavailable = e => chunks.push(e.data);
+    recorder.onstop = () => {
+      stream.getTracks().forEach(t => t.stop());
+      const f = new FormData(); f.append('file', new Blob(chunks, { type: recorder.mimeType }), 'speech.webm');
+      recorder = null; sendTurn(f);
+    };
+    recorder.start(); $('talkBtn').classList.add('rec'); $('talkBtn').textContent = '● 듣는 중… (떼면 전송)';
+  } catch (e) { $('callErr').textContent = '마이크를 쓸 수 없어요. 아래 입력창을 써 주세요.'; }
+}
+function stopRec() {
+  if (!recorder) return;
+  recorder.stop(); $('talkBtn').classList.remove('rec'); $('talkBtn').textContent = '🎙️ 누르고 말하기';
+}
+// 마우스·터치·펜을 한 번에 처리 (휴대폰에서 꾹 누르기)
+$('talkBtn').addEventListener('pointerdown', e => { e.preventDefault(); $('talkBtn').setPointerCapture(e.pointerId); startRec(); });
+['pointerup', 'pointercancel'].forEach(ev => $('talkBtn').addEventListener(ev, stopRec));
+$('talkBtn').addEventListener('contextmenu', e => e.preventDefault());
+
+// ---------- 녹취 분석
+const SAMPLE = `안녕하세요 모아카드 상담원 김하늘입니다. 네 제가 어제 해외에서 모르는 결제가 두 건 찍혀서 전화했어요. 많이 놀라셨겠어요. 본인 확인을 위해 성함과 생년월일 말씀 부탁드립니다. 홍길동이고요 900101이요. 확인 감사합니다. 말씀하신 결제 두 건 확인해 드리겠습니다. 네 지금 바로 해외 결제를 차단하고 해당 건은 부정 사용 조사로 접수하겠습니다. 카드는 재발급해 드릴게요 연락처는 010-1234-5678 맞으실까요? 네 맞아요 근데 이런 일 또 생기면 해지할 거예요. 불편을 드려 죄송합니다. 더 궁금하신 점 있으실까요? 아니요 없어요. 이용해 주셔서 감사합니다.`;
+$('sampleBtn').onclick = () => { $('textIn2').value = SAMPLE; $('fileIn').value = ''; };
+
+$('analyzeBtn').onclick = async () => {
+  $('anErr').textContent = ''; const f = new FormData();
+  if ($('fileIn').files[0]) f.append('file', $('fileIn').files[0]);
+  else if ($('textIn2').value.trim()) f.append('text', $('textIn2').value.trim());
+  else { $('anErr').textContent = '녹음 파일이나 텍스트를 넣어 주세요.'; return; }
+  f.append('phone', $('phoneQ2').checked);
+  f.append('tenant', $('tenant2').value);
+  $('analyzeBtn').disabled = true; $('analyzeBtn').textContent = '분석 중…';
+  try {
+    const r = await post('/api/analyze', f);
+    $('rCat').textContent = r.category;
+    $('rLat').textContent = ms(r.latency_ms) + (r.pii_masked.length ? ` · 개인정보 ${r.pii_masked.length}건 가림` : '');
+    $('rScore').textContent = r.qa_score;
+    $('rQa').innerHTML = '';
+    r.qa.forEach(q => { const li = el('li'); li.appendChild(el('span', null, q.item)); li.appendChild(el('span', q.passed ? 'ok' : 'no', q.passed ? '✓ 지킴' : '✗ 누락')); $('rQa').appendChild(li); });
+    $('rAlerts').innerHTML = '';
+    if (!r.alerts.length) $('rAlerts').appendChild(el('span', 'meta', '감지된 위험 신호 없음'));
+    r.alerts.forEach(a => { const d = el('div'); d.appendChild(el('span', 'tag handoff', a.type)); d.appendChild(document.createTextNode(' ' + a.words.join(', '))); $('rAlerts').appendChild(d); });
+    $('rSummary').textContent = r.summary; $('rMethod').textContent = r.summary_method;
+    $('rText').textContent = r.transcript_masked;
+    $('result').classList.remove('hidden');
+  } catch (e) { $('anErr').textContent = e.message; }
+  $('analyzeBtn').disabled = false; $('analyzeBtn').textContent = '분석하기';
+};
+</script>
+</body>
+</html>

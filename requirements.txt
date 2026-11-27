@@ -1,0 +1,14 @@
+fastapi>=0.110
+uvicorn[standard]>=0.29
+python-multipart>=0.0.9
+httpx>=0.27
+numpy
+scipy
+soundfile
+scikit-learn
+# models (not needed when AICC_FAKE=1)
+transformers>=4.46,<5
+torch
+accelerate
+# needed by MMS-TTS to read Korean
+uroman
