@@ -258,3 +258,24 @@ def test_strip_closing_more_variants():
     from app.callbot import strip_closing
     a = "포인트는 1원씩 차감됩니다. 필요하신 경우 언제든 알려주세요."
     assert strip_closing(a) == "포인트는 1원씩 차감됩니다."
+
+
+def test_followup_sends_only_topic_faq_to_llm():
+    """'그럼 비용은 얼마예요?'에 LLM이 다른 FAQ(일반 배송비)를 보고 답하지 않게, 앞 주제 FAQ만 넘겨요."""
+    from app.callbot import load_tenants
+    seen = []
+
+    class LLM:
+        model_id = "x"
+        def chat(self, system, user, max_tokens=0, history=None):
+            seen.append(user)
+            return "답"
+
+    bot = CallBot(load_tenants(), LLM())
+    s, _ = bot.start("shop")
+    bot.reply(s, "반품하고 싶어요")
+    r = bot.reply(s, "그럼 비용은 얼마예요?")
+    assert r["followup"] is True
+    faq_part = seen[-1].split("고객 말:")[0]
+    assert "반품하고 환불받고 싶어요" in faq_part
+    assert "배송비가 얼마예요" not in faq_part and faq_part.count("- Q:") == 1

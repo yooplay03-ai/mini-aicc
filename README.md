@@ -1,14 +1,3 @@
----
-title: Mini AICC
-emoji: 📞
-colorFrom: blue
-colorTo: indigo
-sdk: docker
-app_port: 8000
-pinned: false
-short_description: 한국어 AI 콜봇 + 상담 녹취 분석 (STT·TTS·FAQ·LLM)
----
-
 # 📞 Mini AICC: AI 콜봇 + 상담 녹취 분석
 
 컨택센터에 들어가는 AI 기능을 직접 만들고 연동한 포트폴리오 프로젝트예요.
@@ -17,6 +6,17 @@ short_description: 한국어 AI 콜봇 + 상담 녹취 분석 (STT·TTS·FAQ·LL
 1. **AI 콜봇**: 말하면 받아쓰고(STT), 고객사 FAQ에서 답을 찾고, LLM이 물은 것만 골라 전화 말투로 답해요(TTS). "그럼 비용은요?" 같은 이어지는 질문도 앞 주제로 이해해요.
 2. **상담 녹취 분석**: 녹음을 받아써서 개인정보를 가리고, 상담 유형, 응대 품질(QA), 위험 신호, 요약을 뽑아요.
 3. **전화 연동**: Asterisk(PBX)의 AudioSocket으로 실제 SIP 전화를 받을 수 있어요 ([docs/ASTERISK.md](docs/ASTERISK.md)).
+
+## 🎬 시연
+
+| 이어지는 질문 | 엉뚱한 질문 → 상담사 연결 | 녹취 분석 |
+|---|---|---|
+| <img src="demo/02_followup.png" width="260"> | <img src="demo/03_handoff.png" width="260"> | <img src="demo/04_analysis.png" width="260"> |
+
+▶ [시연 영상 (demo/demo.mp4)](demo/demo.mp4)
+
+`scripts/record_demo.py`가 실제 서버(파인튜닝 Whisper + Groq LLM + 하이브리드 검색)에 브라우저로 접속해
+모아몰 콜봇과 대화하고 녹취를 분석하는 장면을 자동으로 찍은 거예요. 대화는 글자로 입력했어요.
 
 ```mermaid
 flowchart LR
@@ -39,7 +39,7 @@ flowchart LR
 | STT·TTS·콜봇 구축 | Whisper STT, TTS, FAQ 검색 + LLM 콜봇을 하나의 서버로 연동, 고객사별 FAQ 분리 |
 | 녹취 | 녹취 분석: 개인정보 마스킹, 응대 품질 5개 항목, 해지·민원·보안 위험 감지 |
 | PBX·VoIP(SIP) | Asterisk AudioSocket 어댑터: 8/16kHz 음성 수신, 발화 구간 감지, 응답 음성 송출, DTMF 0번 상담사 연결 |
-| 설치·연동·테스트 | FastAPI REST API, 단계별 처리 시간 측정, pytest 103개 (가짜 모델과 가짜 Asterisk로 모델·장비 없이 테스트) |
+| 설치·연동·테스트 | FastAPI REST API, 단계별 처리 시간 측정, pytest 106개 (가짜 모델과 가짜 Asterisk로 모델·장비 없이 테스트) |
 | 유지보수·장애 대응 | LLM 장애 시 FAQ 원문으로 대체, TTS 실패 시 브라우저 음성으로 대체, 모델 사전 로딩으로 프록시 타임아웃 방지 |
 | Linux 기본 사용 | Ubuntu 배포 가이드 ([docs/LINUX_DEPLOY.md](docs/LINUX_DEPLOY.md)), Docker, systemd |
 | 콜센터 환경 이해 | 전화 음질(8kHz, 300~3400Hz) 시뮬레이션과 인식률 비교 평가 |
@@ -49,7 +49,7 @@ flowchart LR
 ```bash
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-python -m pytest -q                                     # 103 passed
+python -m pytest -q                                     # 106 passed
 AICC_FAKE=1 uvicorn app.main:app --reload               # Windows: set AICC_FAKE=1 후 uvicorn ...
 ```
 
@@ -124,7 +124,8 @@ uvicorn app.main:app --port 8000
 
 ## 배포
 
-- **GitHub + Hugging Face Spaces (무료 https 데모)**: [docs/DEPLOY_HF_GITHUB.md](docs/DEPLOY_HF_GITHUB.md)
+- **내 PC + Cloudflare 터널 (면접 시연용 https 링크)**: 서버를 켜고 `cloudflared tunnel --url http://localhost:8000`
+- **Hugging Face Spaces**: [docs/DEPLOY_HF_GITHUB.md](docs/DEPLOY_HF_GITHUB.md) (신규 무료 계정은 CPU 할당량이 0이라 실행되지 않아요. 아래 참고)
 - **내 Ubuntu 서버 (systemd, Docker)**: [docs/LINUX_DEPLOY.md](docs/LINUX_DEPLOY.md)
 - **실제 전화 (Asterisk)**: [docs/ASTERISK.md](docs/ASTERISK.md)
 
@@ -140,6 +141,8 @@ uvicorn app.main:app --port 8000
 - **물음표 하나로 이어지는 질문을 놓쳤다.** "언제까지 해야 돼요?"의 물음표 때문에 글자 수 기준을 넘어 앞 주제(반품)를 잃었어요. 검색 전에 문장부호를 지우게 했어요.
 - **보정 스크립트의 추천을 그대로 믿지 않았다.** bge-m3 보정 결과, 의미 비중 0.8이 가장 많이 맞혔지만(뜻으로만 8/8) 범위 밖 질문 1개를 놓쳤어요. 콜봇은 엉뚱한 답보다 되묻는 게 나아서, 범위 밖을 모두 거르면서 맞힌 답이 모두 통과하는 0.5를 골랐어요. 스크립트도 이 기준으로 추천하도록 고쳤어요.
 - **Colab 학습이 두 번 멈췄다.** 처음엔 최신 PyTorch에서 gradient checkpointing이 "backward a second time" 오류를 냈고(`use_reentrant=False`로 해결), 다음엔 PC가 절전 모드에 들어가 런타임이 초기화돼 1시간 학습이 날아갔어요. 200스텝마다 구글 드라이브에 저장하고 끊기면 이어서 학습하도록 바꿨어요.
+- **자동 테스트는 통과했는데 시연 화면에서 틀린 답이 나왔다.** 이어지는 질문 "그럼 비용은 얼마예요?"에 LLM이 반품 비용(6천 원) 대신 일반 배송비(3천 원)로 답했어요. 참고용으로 같이 넘긴 비슷한 FAQ를 LLM이 고른 거예요. 이어지는 질문에는 지금 주제의 FAQ만 넘기도록 고치고 테스트를 추가했어요. LLM 답은 매번 조금씩 달라서, 통과 여부만 보지 않고 실제 답 내용을 눈으로 확인하는 단계가 필요하다는 걸 배웠어요.
+- **무료 배포가 막혔다.** Hugging Face Space에 올렸지만 `Quota exceeded for flavor cpu-basic: limit=0`으로 멈췄어요. 2026년 들어 신규 무료 계정의 CPU Space가 제한된 것으로 보여요. 상시 링크 대신 시연 영상과 Cloudflare 터널(내 PC 서버에 임시 https 주소)로 시연하기로 했어요.
 - **Windows에서 설치가 안 됐다.** `requirements.txt`의 한글 주석을 pip(23.2)가 cp949로 읽다가 실패했어요. 설정 파일은 ASCII로만 쓰도록 바꿨어요.
 - **개인정보는 LLM에 보내기 전에 가린다.** 카드번호, 주민번호, 전화번호를 먼저 마스킹한 뒤 요약을 맡겨요.
 
@@ -168,7 +171,7 @@ data/
   faq_shop.json  모아몰 FAQ 20개
 notebooks/       Colab: 파인튜닝, 성능 측정
 scripts/         검색 보정, 전화 음질 평가
-tests/           pytest 103개 (cases.py = 평가 발화 모음)
+tests/           pytest 106개 (cases.py = 평가 발화 모음)
 docs/            배포, Linux, Asterisk 가이드
 deploy/          systemd 서비스 파일
 ```

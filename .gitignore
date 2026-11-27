@@ -4,3 +4,5 @@ __pycache__/
 .pytest_cache/
 .cache/
 eval_telephone.json
+demo/_video/
+demo/demo.webm

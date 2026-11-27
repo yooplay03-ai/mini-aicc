@@ -43,6 +43,19 @@ git push
 
 ## 2. Hugging Face Space 만들기 (10분 + 빌드 10~15분)
 
+> ⚠️ **2026년 현재 신규 무료 계정은 CPU Space를 실행할 수 없는 경우가 많아요.**
+> 올린 뒤 상태가 PAUSED이고 `Quota exceeded for flavor cpu-basic ... limit=0`이 보이면 계정 할당량 문제예요.
+> PRO(유료)로 바꾸거나, 내 PC 서버 + Cloudflare 터널로 시연하세요.
+> Space를 쓰려면 README 맨 위에 아래 설정 블록을 다시 넣어야 해요.
+>
+> ```
+> ---
+> title: Mini AICC
+> sdk: docker
+> app_port: 8000
+> ---
+> ```
+
 1. https://huggingface.co/new-space 에 들어가요.
    - Space name: `mini-aicc`
    - SDK: **Docker** → **Blank**

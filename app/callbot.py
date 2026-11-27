@@ -209,14 +209,15 @@ class CallBot:
             topic_score = faq.score_of(joined_text, s.topic["id"])
             if topic_score >= faq.min_score:
                 # 이어지는 질문은 '지금 주제'에 대한 질문이에요. "언제까지요?"가 '환불 기간'과 더 비슷해 보여도
-                # 앞 주제(반품)가 기준점을 넘으면 앞 주제로 답해요. 비슷한 다른 FAQ는 LLM 참고용으로 같이 넘겨요.
-                others = [(h, sc) for h, sc in faq.search(joined_text, k=3) if h["id"] != s.topic["id"]][:1]
-                hits, followup = [(s.topic, topic_score)] + others, True
+                # 앞 주제(반품)가 기준점을 넘으면 앞 주제로 답해요.
+                # LLM에도 앞 주제 FAQ만 넘겨요. 비슷한 FAQ(일반 배송비)를 같이 주면 "반품 비용"을 물었는데
+                # "배송비 3천 원"으로 답하는 일이 실제로 있었어요.
+                hits, followup = [(s.topic, topic_score)], True
         top, score = hits[0]
         if score < faq.min_score:
-            return self._miss(s, {**base, "score": score})
-        # "그거 배송비는요?"처럼 앞 주제를 가리키면, 앞 주제 FAQ도 LLM이 같이 보게 해요
-        if s.topic and looks_like_followup(text) and all(h["id"] != s.topic["id"] for h, _ in hits):
+            return self._miss(s, {**base, "score": round(score, 3)})
+        # "그거 배송비는요?"처럼 앞 주제를 가리키지만 새 FAQ가 더 확실할 때는, 앞 주제 FAQ도 LLM이 같이 보게 해요
+        if not followup and s.topic and looks_like_followup(text) and all(h["id"] != s.topic["id"] for h, _ in hits):
             hits = hits + [(s.topic, faq.min_score)]
 
         s.misses = 0

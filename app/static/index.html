@@ -178,7 +178,7 @@ function addMsg(role, text, res) {
     if (res.followup) meta.appendChild(el('span', 'tag', '이어지는 질문'));
     if (res.llm === 'ok') meta.appendChild(el('span', 'tag', 'LLM'));
     else if (res.llm) meta.appendChild(el('span', 'tag handoff', 'LLM 실패 → FAQ 원문'));
-    if (res.score) meta.appendChild(document.createTextNode(`유사도 ${res.score} · `));
+    if (res.score) meta.appendChild(document.createTextNode(`유사도 ${Number(res.score).toFixed(2)} · `));
     meta.appendChild(document.createTextNode(ms(res.latency_ms)));
     m.appendChild(meta);
   }
