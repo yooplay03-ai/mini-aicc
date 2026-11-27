@@ -7,6 +7,8 @@ PII_PATTERNS = [
     ("카드번호", re.compile(r"\b\d{4}[- ]?\d{4}[- ]?\d{4}[- ]?\d{4}\b")),
     ("주민번호", re.compile(r"\b\d{6}[- ]?[1-4]\d{6}\b")),
     ("전화번호", re.compile(r"\b01[016789][- ]?\d{3,4}[- ]?\d{4}\b")),
+    # 생년월일 6자리(YYMMDD). 카드번호·전화번호를 먼저 가린 뒤라 남은 6자리 날짜만 잡혀요.
+    ("생년월일", re.compile(r"(?<!\d)\d{2}(?:0[1-9]|1[0-2])(?:0[1-9]|[12]\d|3[01])(?!\d)")),
 ]
 
 # 상담사가 지켜야 할 기본 응대 항목 (금융권 콜센터에서 흔히 보는 체크리스트를 단순화)
@@ -15,13 +17,13 @@ QA_CHECKS = [
     ("본인 확인", re.compile(r"본인\s*확인|성함|생년월일|본인\s*인증")),
     ("요청 재확인", re.compile(r"(말씀|문의)하신.{0,15}(맞으|말씀이)|확인해\s*드리")),
     ("추가 문의 확인", re.compile(r"(더|다른|추가).{0,6}(궁금|문의|도와)")),
-    ("끝인사", re.compile(r"(감사합니다|좋은 하루)[.!]?\s*$|이용해 주셔서")),
+    ("끝인사", re.compile(r"감사합니다|좋은 하루|이용해 주셔서|안녕히")),
 ]
 
 ALERTS = {
     "해지 위험": ("해지", "탈퇴", "그만 쓸", "다른 카드"),
     "민원 위험": ("민원", "금감원", "금융감독원", "불만", "화가", "어이가 없", "책임자"),
-    "보안 사고": ("도용", "모르는 결제", "사기", "해킹", "분실", "도난"),
+    "보안 사고": ("도용", "모르는 결제", "쓴 적 없는", "부정 사용", "사기", "해킹", "분실", "도난"),
 }
 
 SUMMARY_PROMPT = (
@@ -57,7 +59,8 @@ def analyze(transcript: str, faq: FaqIndex, llm=None) -> dict:
     top, score = faq.search(masked, k=1)[0]
     category = top["category"] if score >= 0.1 else "기타"
 
-    qa = [{"item": name, "passed": bool(pat.search(masked if name != "끝인사" else (sentences[-1] if sentences else "")))}
+    closing = " ".join(sentences[-2:])  # 끝인사는 마지막 두 문장에서 찾아요
+    qa = [{"item": name, "passed": bool(pat.search(masked if name != "끝인사" else closing))}
           for name, pat in QA_CHECKS]
     alerts = [{"type": t, "words": [w for w in words if w in masked]}
               for t, words in ALERTS.items() if any(w in masked for w in words)]

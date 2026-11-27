@@ -40,3 +40,24 @@ def test_llm_summary(faq):
             return "고객 문의: 해외 부정 결제\n처리 결과: 차단\n후속 조치: 재발급"
     r = analyze(SAMPLE, faq, LLM())
     assert r["summary"].startswith("고객 문의") and r["summary_method"] == "LLM (fake-llm)"
+
+
+def test_mask_birthdate_not_other_numbers():
+    masked, found = mask_pii("김유나고요, 991207이요. 카드 1234-5678-9012-3456, 연락처 010-2345-6789, 3영업일, 2026년")
+    assert "991207" not in masked and "[생년월일]" in masked
+    assert "[카드번호]" in masked and "[전화번호]" in masked
+    assert "3영업일" in masked and "2026년" in masked
+    assert sorted(found) == ["생년월일", "전화번호", "카드번호"]
+    assert mask_pii("주문번호 123456")[0] == "주문번호 123456"  # 날짜가 아닌 6자리는 그대로 (13월 없음)
+
+
+def test_ui_sample_call_scores_full(faq):
+    import re
+    from pathlib import Path
+    html = Path(__file__).resolve().parent.parent.joinpath("app/static/index.html").read_text(encoding="utf-8")
+    sample = re.search(r"const SAMPLE = `(.*?)`;", html, re.S).group(1)
+    assert "홍길동" not in sample
+    r = analyze(sample, faq)
+    assert r["qa_score"] == "5/5"
+    assert {"해지 위험", "보안 사고"} <= {a["type"] for a in r["alerts"]}
+    assert "991207" not in r["transcript_masked"] and "010-2345-6789" not in r["transcript_masked"]
