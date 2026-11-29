@@ -39,17 +39,17 @@ flowchart LR
 | STT·TTS·콜봇 구축 | Whisper STT, TTS, FAQ 검색 + LLM 콜봇을 하나의 서버로 연동, 고객사별 FAQ 분리 |
 | 녹취 | 녹취 분석: 개인정보 마스킹, 응대 품질 5개 항목, 해지·민원·보안 위험 감지 |
 | PBX·VoIP(SIP) | Asterisk AudioSocket 어댑터: 8/16kHz 음성 수신, 발화 구간 감지, 응답 음성 송출, DTMF 0번 상담사 연결 |
-| 설치·연동·테스트 | FastAPI REST API, 단계별 처리 시간 측정, pytest 106개 (가짜 모델과 가짜 Asterisk로 모델·장비 없이 테스트) |
+| 설치·연동·테스트 | FastAPI REST API, 단계별 처리 시간 측정, pytest 108개 (가짜 모델과 가짜 Asterisk로 모델·장비 없이 테스트) |
 | 유지보수·장애 대응 | LLM 장애 시 FAQ 원문으로 대체, TTS 실패 시 브라우저 음성으로 대체, 모델 사전 로딩으로 프록시 타임아웃 방지 |
 | Linux 기본 사용 | Ubuntu 배포 가이드 ([docs/LINUX_DEPLOY.md](docs/LINUX_DEPLOY.md)), Docker, systemd |
-| 콜센터 환경 이해 | 전화 음질(8kHz, 300~3400Hz) 시뮬레이션과 인식률 비교 평가 |
+| 콜센터 환경 이해 | 전화 음질(8kHz, 300~3400Hz) 시뮬레이션, 인식률 비교 평가 노트북 |
 
 ## 바로 실행해보기 (모델 없이, 1분)
 
 ```bash
 python -m venv .venv && source .venv/bin/activate      # Windows: .venv\Scripts\activate
 pip install -r requirements-dev.txt
-python -m pytest -q                                     # 106 passed
+python -m pytest -q                                     # 108 passed
 AICC_FAKE=1 uvicorn app.main:app --reload               # Windows: set AICC_FAKE=1 후 uvicorn ...
 ```
 
@@ -88,17 +88,15 @@ uvicorn app.main:app --port 8000
 학습한 모델: [yoomaismart/whisper-small-ko-meeting](https://huggingface.co/yoomaismart/whisper-small-ko-meeting)
 (Whisper-small, Zeroth-Korean 8,000문장, 1,000스텝, Colab T4. 평가는 test 300문장)
 
-## 결과 (측정해서 채우기)
+## 결과
 
 | 항목 | 값 |
 |---|---|
 | STT CER 원음 (원본 → 파인튜닝) | **12.96% → 8.81%** (−4.15%p, 오류 약 32% 감소) |
-| STT CER 전화 음질 (원본 → 파인튜닝) | [ ]% → [ ]% |
 | 검색: 일반 발화 정답 (키워드 → 하이브리드 0.5) | 41/41 → 41/41 |
 | 검색: 뜻으로만 맞히기 (키워드 → 하이브리드 0.5) | **4/8 → 6/8** |
 | 검색: 범위 밖 질문 거르기 (키워드 → 하이브리드 0.5) | 10/10 → 10/10 |
 | 봇 응답 시간 (하이브리드 검색 + Groq `gpt-oss-120b`) | **평균 451ms, 최대 828ms** (텍스트 11턴, `scripts/smoke_test.py`) |
-| STT 처리 시간 (CPU, whisper-small) | [ ] ms |
 | 자동 점검 (파인튜닝 STT + Groq + 하이브리드 검색) | **14/14 통과**, LLM이 FAQ 답변 8/8 생성 |
 
 **LLM 연결 전후** (모아몰, 같은 대화)
@@ -151,6 +149,7 @@ uvicorn app.main:app --port 8000
 - **실제 Asterisk로는 아직 시험 전이에요.** 규격대로 만들고 가짜 Asterisk로 검증했어요. 실제 통화에서 나온 문제는 여기에 추가할 예정이에요.
 - **끼어들기(barge-in)와 스트리밍 STT가 없어요.** 봇이 말하는 동안 고객 말은 버리고, 말이 끝나야 인식해요.
 - **화자 구분이 없어요.** 녹취에서 상담사와 고객을 나누면 QA 정확도가 크게 올라가요.
+- **전화 음질 CER과 CPU STT 처리 시간은 아직 측정 전이에요.** 평가 노트북([notebooks/eval_aicc.ipynb](notebooks/eval_aicc.ipynb))은 준비돼 있고, 측정하면 결과 표에 추가할 예정이에요.
 - **응대 품질 체크는 정규식 기반이에요.** 실제 녹취로 평가셋을 만들어 LLM 판정과 비교할 계획이에요.
 
 ## 파일 구조
@@ -171,7 +170,7 @@ data/
   faq_shop.json  모아몰 FAQ 20개
 notebooks/       Colab: 파인튜닝, 성능 측정
 scripts/         검색 보정, 전화 음질 평가
-tests/           pytest 106개 (cases.py = 평가 발화 모음)
+tests/           pytest 108개 (cases.py = 평가 발화 모음)
 docs/            배포, Linux, Asterisk 가이드
 deploy/          systemd 서비스 파일
 ```
