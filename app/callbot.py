@@ -10,7 +10,7 @@ from dataclasses import dataclass, field
 from sklearn.feature_extraction.text import TfidfVectorizer
 from sklearn.metrics.pairwise import cosine_similarity
 
-from . import config
+from . import config, tools
 
 log = logging.getLogger("aicc.bot")
 
@@ -99,12 +99,14 @@ class Tenant:
     company: str
     faq: FaqIndex
     examples: str = "궁금하신 내용을"
+    tools: tuple = ()  # 이 고객사에서 콜봇이 부를 수 있는 업무 도구 (예: 주문 조회)
 
 
 def load_tenants(path=config.TENANTS_PATH) -> dict[str, Tenant]:
     with open(path, encoding="utf-8") as f:
         spec = json.load(f)
-    return {k: Tenant(k, v["company"], FaqIndex.load(path.parent / v["faq"]), v.get("examples", "궁금하신 내용을"))
+    return {k: Tenant(k, v["company"], FaqIndex.load(path.parent / v["faq"]), v.get("examples", "궁금하신 내용을"),
+                      tuple(v.get("tools", [])))
             for k, v in spec.items()}
 
 
@@ -117,6 +119,8 @@ class Session:
     topic: dict | None = None  # 직전에 답한 FAQ (이어지는 질문용)
     topic_text: str = ""
     turns: list = field(default_factory=list)
+    order_pending: bool = False  # 주문번호를 물어보고 기다리는 중
+    order_misses: int = 0
     created: float = field(default_factory=time.time)
 
 
@@ -125,6 +129,12 @@ PHONE_STYLE = (
     "목록이나 기호 없이 말해. FAQ 답변 전체를 읽지 말고 고객이 물은 것에만 답해 "
     "(예: 금액을 물으면 금액만, 기간을 물으면 기간만). 앞선 대화를 이어서 묻는 말이면 그 주제로 이해해. "
     "아래 FAQ 내용 안에서만 답하고, FAQ에 없는 내용이면 모른다고 말한 뒤 상담사 연결을 권해. 지어내지 마. "
+    "'더 궁금한 점 있으신가요' 같은 마무리 인사는 붙이지 마. 시스템이 따로 붙여."
+)
+
+ORDER_STYLE = (
+    "너는 {company} 전화 상담 콜봇이야. 고객이 주문이나 배송 상태를 물으면 lookup_order 도구로 조회해. "
+    "도구 결과에 있는 내용만 두 문장 이내로, 존댓말로, 목록이나 기호 없이 말해. 결과에 없는 날짜나 위치는 지어내지 마. "
     "'더 궁금한 점 있으신가요' 같은 마무리 인사는 붙이지 마. 시스템이 따로 붙여."
 )
 
@@ -200,6 +210,11 @@ class CallBot:
         if any(w in text for w in END_WORDS) and len(text) < 15:
             return {**base, "intent": "end", "reply": f"이용해 주셔서 감사합니다. {s.tenant.company}였습니다."}
 
+        if "lookup_order" in s.tenant.tools:
+            order = self._order_turn(s, text, base)
+            if order:
+                return order
+
         faq = s.tenant.faq
         hits = faq.search(text)
         followup = False
@@ -227,6 +242,79 @@ class CallBot:
         answer = phrased + " 더 궁금하신 점 있으신가요?"
         return {"intent": "faq", "reply": answer, "faq_id": top["id"], "score": round(score, 3),
                 "suggest_handoff": bool(top.get("needs_human")), "followup": followup, "llm": llm_status}
+
+    # ---------------------------------------------------------- 주문 조회 (tool calling)
+    def _order_turn(self, s: Session, text: str, base: dict) -> dict | None:
+        """내 주문 상태를 묻는 말이면 주문 조회 도구로 답해요. 아니면 None (FAQ로 넘어가요).
+
+        "배송 조회는 어떻게 해요?"처럼 방법을 묻는 말은 FAQ가 답하고,
+        "주문한 거 어디쯤이에요?"처럼 내 주문을 묻는 말만 도구를 써요.
+        """
+        order_no = tools.extract_order_no(text)
+        asked = tools.wants_order_status(text) or bool(order_no and "주문" in text)
+        if not asked and not (s.order_pending and order_no):
+            s.order_pending = False  # 번호 대신 다른 질문을 하면 FAQ로
+            return None
+        if not order_no:
+            s.order_pending = True
+            return {**base, "intent": "tool_ask",
+                    "reply": "주문번호 여섯 자리를 말씀해 주시겠어요? 주문 완료 문자나 마이페이지에서 확인하실 수 있습니다."}
+
+        s.order_pending, s.misses = False, 0
+        result, phrased, llm_status = self._lookup_with_tools(s, text, order_no)
+        info = {"name": "lookup_order", "order_no": order_no, "found": result["found"]}
+        if not result["found"]:
+            s.order_misses += 1
+            if s.order_misses >= config.MAX_MISSES:
+                return {**base, "intent": "handoff", "tool": info, "llm": llm_status,
+                        "reply": f"{phrased} 정확한 확인을 위해 상담사에게 연결해 드리겠습니다. 잠시만 기다려 주세요."}
+            s.order_pending = True
+            return {**base, "intent": "tool_retry", "tool": info, "llm": llm_status,
+                    "reply": f"{phrased} 번호를 한 번 더 말씀해 주시겠어요?"}
+        s.order_misses = 0
+        return {**base, "intent": "tool", "tool": info, "llm": llm_status,
+                "reply": phrased + " 더 궁금하신 점 있으신가요?"}
+
+    def _lookup_with_tools(self, s: Session, text: str, order_no: str) -> tuple[dict, str, str | None]:
+        """(조회 결과, 답변, LLM 상태). LLM이 있으면 LLM이 도구를 골라 부르고 결과로 답을 써요.
+
+        LLM이 없거나 실패하면 같은 도구를 직접 불러 정해진 문장으로 답해요. 콜은 끊기지 않아요.
+        """
+        if not (self.llm and hasattr(self.llm, "chat_tools")):
+            r = tools.lookup_order(order_no)
+            return r, tools.describe_order(r), None
+        try:
+            msgs = [{"role": "system", "content": ORDER_STYLE.format(company=s.tenant.company)},
+                    {"role": "user", "content": f"고객 말: {text}\n(받아쓰기에서 찾은 주문번호: {order_no})"}]
+            first = self.llm.chat_tools(msgs, tools.TOOL_SPECS)
+            if not first["tool_calls"]:
+                raise ValueError("LLM이 도구를 부르지 않았어요")
+            msgs.append(first)
+            result = None
+            for call in first["tool_calls"]:
+                name = call["function"]["name"]
+                args = json.loads(call["function"].get("arguments") or "{}")
+                if name == "lookup_order" and str(args.get("order_no")) != order_no:
+                    # LLM이 번호를 잘못 옮겨 적으면 남의 주문을 읽어 줄 수 있어요. 고객이 말한 번호로만 조회해요.
+                    log.warning("LLM이 다른 주문번호(%s)로 부르려 해서 %s로 고쳤어요", args.get("order_no"), order_no)
+                    args = {"order_no": order_no}
+                out = tools.run_tool(name, args)
+                if name == "lookup_order":
+                    result = out
+                msgs.append({"role": "tool", "tool_call_id": call["id"], "content": json.dumps(out, ensure_ascii=False)})
+            if result is None:
+                raise ValueError("LLM이 주문 조회 도구를 부르지 않았어요")
+            if not result["found"]:
+                return result, tools.describe_order(result), "ok"
+            final = self.llm.chat_tools(msgs, tools.TOOL_SPECS)
+            if not final["content"].strip():
+                raise ValueError("LLM이 빈 답을 보냈어요")
+            return result, strip_closing(final["content"]), "ok"
+        except Exception as e:
+            err = describe_error(e)
+            log.warning("도구 호출 LLM 실패, 정해진 문장으로 대체: %s", err)
+            r = tools.lookup_order(order_no)
+            return r, tools.describe_order(r), f"오류 {err}"
 
     def _miss(self, s: Session, base: dict) -> dict:
         s.misses += 1

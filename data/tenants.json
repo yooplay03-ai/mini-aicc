@@ -1,4 +1,4 @@
 {
  "card": {"company": "모아카드", "faq": "faq.json", "examples": "분실 신고, 결제일 변경처럼"},
- "shop": {"company": "모아몰", "faq": "faq_shop.json", "examples": "사이즈 교환, 환불 신청처럼"}
+ "shop": {"company": "모아몰", "faq": "faq_shop.json", "examples": "사이즈 교환, 환불 신청처럼", "tools": ["lookup_order"]}
 }

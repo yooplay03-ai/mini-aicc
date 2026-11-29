@@ -41,6 +41,7 @@ FAQ_MIN_SCORE = float(os.getenv("FAQ_MIN_SCORE", "0.18"))  # 이보다 낮으면
 MAX_MISSES = int(os.getenv("MAX_MISSES", "2"))  # 연속으로 못 알아들으면 상담사 연결
 MAX_AUDIO_SEC = int(os.getenv("MAX_AUDIO_SEC", "600"))
 COMPANY = os.getenv("COMPANY_NAME", "모아카드")
+QA_MODE = os.getenv("QA_MODE", "regex")  # regex | llm (응대 품질 판정 방식, scripts/eval_qa.py로 비교)
 
 # 검색 방식: tfidf(키워드) | hybrid(키워드 + bge-m3 의미 검색)
 RETRIEVER = os.getenv("RETRIEVER", "tfidf")

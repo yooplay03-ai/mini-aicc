@@ -107,6 +107,15 @@ class ChatLLM:
             return content
         last.raise_for_status()
 
+    def chat_tools(self, messages: list, tools: list, max_tokens: int = 300) -> dict:
+        """도구를 줄 수 있는 대화. 돌려주는 값은 assistant 메시지 그대로예요 (content 또는 tool_calls)."""
+        body = self._body(self.model_id, messages, max_tokens)
+        body.update(tools=tools, tool_choice="auto")
+        r = self.client.post("/chat/completions", json=body)
+        r.raise_for_status()
+        msg = r.json()["choices"][0]["message"]
+        return {"role": "assistant", "content": msg.get("content") or "", "tool_calls": msg.get("tool_calls") or []}
+
     def list_models(self) -> list[str]:
         r = self.client.get("/models")
         r.raise_for_status()

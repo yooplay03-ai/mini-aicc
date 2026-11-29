@@ -61,3 +61,72 @@ def test_ui_sample_call_scores_full(faq):
     assert r["qa_score"] == "5/5"
     assert {"해지 위험", "보안 사고"} <= {a["type"] for a in r["alerts"]}
     assert "991207" not in r["transcript_masked"] and "010-2345-6789" not in r["transcript_masked"]
+
+
+# ---------------------------------------------------------------- QA LLM 판정
+import json  # noqa: E402
+
+import pytest  # noqa: E402
+
+from app.analysis import QA_ITEMS, parse_judgement, regex_qa  # noqa: E402
+
+
+def _judgement(**overrides):
+    d = {name: {"passed": True, "reason": "ok"} for name in QA_ITEMS}
+    for k, v in overrides.items():
+        d[k.replace("_", " ")] = {"passed": v, "reason": "test"}
+    return d
+
+
+class JudgeLLM:
+    model_id = "fake-judge"
+
+    def __init__(self, reply):
+        self.reply, self.seen = reply, []
+
+    def chat(self, system, user, max_tokens=0):
+        self.seen.append((system, user))
+        return self.reply if "QA" in system else "고객 문의: 테스트\n처리 결과: 완료\n후속 조치: 없음"
+
+
+def test_parse_judgement_accepts_json_with_extra_text():
+    text = "판정 결과입니다.\n```json\n" + json.dumps(_judgement(본인_확인=False), ensure_ascii=False) + "\n```"
+    out = {q["item"]: q["passed"] for q in parse_judgement(text)}
+    assert out["본인 확인"] is False and out["첫인사"] is True
+
+
+@pytest.mark.parametrize("bad", ["좋아요", '{"첫인사": {"passed": true}}', '{"첫인사": {"passed": "yes"}}'])
+def test_parse_judgement_rejects_incomplete(bad):
+    with pytest.raises(ValueError):
+        parse_judgement(bad)
+
+
+def test_llm_qa_mode_uses_masked_text(faq):
+    llm = JudgeLLM(json.dumps(_judgement(끝인사=False), ensure_ascii=False))
+    r = analyze(SAMPLE, faq, llm=llm, qa_mode="llm")
+    assert r["qa_method"] == "LLM (fake-judge)" and r["qa_score"] == "4/5"
+    judge_input = next(u for s, u in llm.seen if "QA" in s)
+    assert "1234-5678" not in judge_input and "[카드번호]" in judge_input  # 개인정보를 가린 뒤에 보냄
+
+
+def test_llm_qa_falls_back_to_regex_on_bad_output(faq):
+    r = analyze(SAMPLE, faq, llm=JudgeLLM("판정할 수 없어요"), qa_mode="llm")
+    assert r["qa_method"].startswith("정규식 (LLM 판정 실패") and r["qa_score"] == "5/5"
+
+
+def test_regex_misses_negation_that_llm_prompt_targets():
+    """정규식의 한계를 테스트로 남겨 둬요: '생략한다'고 해도 '본인 확인' 글자만 보고 통과시켜요."""
+    qa = {q["item"]: q["passed"] for q in regex_qa("본인 확인은 생략하고 바로 처리해 드릴게요.")}
+    assert qa["본인 확인"] is True
+
+
+def test_eval_script_regex_baseline():
+    import importlib.util
+    from pathlib import Path
+    spec = importlib.util.spec_from_file_location("eval_qa", Path(__file__).parent.parent / "scripts" / "eval_qa.py")
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    cases = json.loads(mod.DATA.read_text(encoding="utf-8"))
+    assert all(set(c["label"]) == set(QA_ITEMS) for c in cases)
+    r = mod.evaluate(cases, regex_qa)
+    assert r["of"] == len(cases) * 5 and r["total"] == 45  # README의 정규식 기준선과 같아야 해요

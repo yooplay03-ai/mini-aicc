@@ -1,6 +1,8 @@
 """상담 녹취 분석: 개인정보 가리기, 상담 유형, 품질(QA) 체크, 위험 신호, 요약."""
+import json
 import re
 
+from . import config
 from .callbot import FaqIndex
 
 PII_PATTERNS = [
@@ -25,6 +27,22 @@ ALERTS = {
     "민원 위험": ("민원", "금감원", "금융감독원", "불만", "화가", "어이가 없", "책임자"),
     "보안 사고": ("도용", "모르는 결제", "쓴 적 없는", "부정 사용", "사기", "해킹", "분실", "도난"),
 }
+
+QA_ITEMS = [name for name, _ in QA_CHECKS]
+
+# LLM 판정: 정규식은 "본인 확인은 생략할게요"도 통과시키고, "다른 건 필요하신 거 없으세요?"는 놓쳐요.
+QA_JUDGE_PROMPT = (
+    "너는 콜센터 상담 품질(QA) 평가자야. 받아쓰기라 오타가 있고 화자 구분이 없어. "
+    "상담사가 아래 항목을 실제로 했는지 판정해. 고객이 한 말이나, 하지 않겠다고 한 말은 통과가 아니야.\n"
+    "- 첫인사: 상담을 시작하며 회사나 상담사를 밝히고 인사함\n"
+    "- 본인 확인: 성함, 생년월일, 인증번호 등으로 고객 본인임을 확인함\n"
+    "- 요청 재확인: 고객이 원하는 내용을 상담사가 다시 말해 맞는지 확인함\n"
+    "- 추가 문의 확인: 끝나기 전에 더 필요한 게 있는지 고객에게 물어봄\n"
+    "- 끝인사: 상담을 마치며 감사나 작별 인사를 함\n"
+    "JSON 하나만 출력해. 형식: "
+    '{"첫인사": {"passed": true, "reason": "짧은 근거"}, "본인 확인": {...}, '
+    '"요청 재확인": {...}, "추가 문의 확인": {...}, "끝인사": {...}}'
+)
 
 SUMMARY_PROMPT = (
     "너는 콜센터 상담 내용을 정리하는 비서야. 받아쓰기라 오타가 있을 수 있어. "
@@ -52,16 +70,46 @@ def extractive_summary(sentences: list[str]) -> str:
     return " ".join(sentences[:2] + ["…", sentences[-1]])
 
 
-def analyze(transcript: str, faq: FaqIndex, llm=None) -> dict:
+def regex_qa(masked: str) -> list[dict]:
+    sentences = split_sentences(masked)
+    closing = " ".join(sentences[-2:])  # 끝인사는 마지막 두 문장에서 찾아요
+    return [{"item": name, "passed": bool(pat.search(masked if name != "끝인사" else closing))}
+            for name, pat in QA_CHECKS]
+
+
+def parse_judgement(text: str) -> list[dict]:
+    """LLM 답에서 JSON을 꺼내 항목별 결과로. 항목이 빠지거나 형식이 틀리면 ValueError."""
+    m = re.search(r"\{.*\}", text, re.S)
+    if not m:
+        raise ValueError("LLM 답에 JSON이 없어요")
+    data = json.loads(m.group())
+    out = []
+    for name in QA_ITEMS:
+        v = data.get(name)
+        if not isinstance(v, dict) or not isinstance(v.get("passed"), bool):
+            raise ValueError(f"'{name}' 판정이 없어요")
+        out.append({"item": name, "passed": v["passed"], "reason": str(v.get("reason", ""))[:80]})
+    return out
+
+
+def llm_qa(masked: str, llm) -> list[dict]:
+    return parse_judgement(llm.chat(QA_JUDGE_PROMPT, masked, max_tokens=400))
+
+
+def analyze(transcript: str, faq: FaqIndex, llm=None, qa_mode: str | None = None) -> dict:
     masked, pii = mask_pii(transcript)
     sentences = split_sentences(masked)
 
     top, score = faq.search(masked, k=1)[0]
     category = top["category"] if score >= 0.1 else "기타"
 
-    closing = " ".join(sentences[-2:])  # 끝인사는 마지막 두 문장에서 찾아요
-    qa = [{"item": name, "passed": bool(pat.search(masked if name != "끝인사" else closing))}
-          for name, pat in QA_CHECKS]
+    qa, qa_method = regex_qa(masked), "정규식"
+    if (qa_mode or config.QA_MODE) == "llm" and llm:
+        try:  # 개인정보를 가린 뒤에만 LLM으로 보내요
+            qa, qa_method = llm_qa(masked, llm), f"LLM ({llm.model_id})"
+        except Exception as e:
+            from .callbot import describe_error
+            qa_method = f"정규식 (LLM 판정 실패: {describe_error(e)})"
     alerts = [{"type": t, "words": [w for w in words if w in masked]}
               for t, words in ALERTS.items() if any(w in masked for w in words)]
 
@@ -82,6 +130,7 @@ def analyze(transcript: str, faq: FaqIndex, llm=None) -> dict:
         "category": category,
         "qa": qa,
         "qa_score": f"{passed}/{len(qa)}",
+        "qa_method": qa_method,
         "alerts": alerts,
         "summary": summary,
         "summary_method": method,

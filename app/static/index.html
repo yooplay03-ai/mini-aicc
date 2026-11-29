@@ -176,6 +176,7 @@ function addMsg(role, text, res) {
     const meta = el('div', 'meta');
     if (res.intent) { const t = el('span', 'tag' + (res.intent === 'handoff' ? ' handoff' : ''), res.intent + (res.faq_id ? `:${res.faq_id}` : '')); meta.appendChild(t); }
     if (res.followup) meta.appendChild(el('span', 'tag', '이어지는 질문'));
+    if (res.tool) meta.appendChild(el('span', 'tag', `도구 ${res.tool.name}(${res.tool.order_no}) ${res.tool.found ? '조회됨' : '없음'}`));
     if (res.llm === 'ok') meta.appendChild(el('span', 'tag', 'LLM'));
     else if (res.llm) meta.appendChild(el('span', 'tag handoff', 'LLM 실패 → FAQ 원문'));
     if (res.score) meta.appendChild(document.createTextNode(`유사도 ${Number(res.score).toFixed(2)} · `));
@@ -261,9 +262,9 @@ $('analyzeBtn').onclick = async () => {
     const r = await post('/api/analyze', f);
     $('rCat').textContent = r.category;
     $('rLat').textContent = ms(r.latency_ms) + (r.pii_masked.length ? ` · 개인정보 ${r.pii_masked.length}건 가림` : '');
-    $('rScore').textContent = r.qa_score;
+    $('rScore').textContent = r.qa_score + (r.qa_method ? ` · ${r.qa_method}` : '');
     $('rQa').innerHTML = '';
-    r.qa.forEach(q => { const li = el('li'); li.appendChild(el('span', null, q.item)); li.appendChild(el('span', q.passed ? 'ok' : 'no', q.passed ? '✓ 지킴' : '✗ 누락')); $('rQa').appendChild(li); });
+    r.qa.forEach(q => { const li = el('li'); li.appendChild(el('span', null, q.item)); li.appendChild(el('span', q.passed ? 'ok' : 'no', q.passed ? '✓ 지킴' : '✗ 누락')); if (q.reason) li.title = q.reason; $('rQa').appendChild(li); });
     $('rAlerts').innerHTML = '';
     if (!r.alerts.length) $('rAlerts').appendChild(el('span', 'meta', '감지된 위험 신호 없음'));
     r.alerts.forEach(a => { const d = el('div'); d.appendChild(el('span', 'tag handoff', a.type)); d.appendChild(document.createTextNode(' ' + a.words.join(', '))); $('rAlerts').appendChild(d); });
